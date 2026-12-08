@@ -10,81 +10,99 @@ interface AndroidApkViewProps {
   onResetProgress: () => void;
 }
 
-const CAPACITOR_CONFIG_TEXT = `import type { CapacitorConfig } from '@capacitor/cli';
-
-const config: CapacitorConfig = {
-  appId: 'de.isnbildungsakademie.lexi',
-  appName: 'ISN Lexi',
-  webDir: 'dist',
-  server: {
-    androidScheme: 'https',
+const CAPACITOR_CONFIG_TEXT = `{
+  "appId": "de.isnbildungsakademie.lexi",
+  "appName": "ISN Lexi",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https"
   },
-  android: {
-    allowMixedContent: false,
-    backgroundColor: '#0B2545',
-  },
-};
-
-export default config;
+  "android": {
+    "allowMixedContent": false,
+    "backgroundColor": "#0B2545"
+  }
+}
 `;
 
-const GITHUB_WORKFLOW_TEXT = `name: Build Android APK (ISN Lexi)
+const GITHUB_WORKFLOW_TEXT = `name: Build ISN Lexi Android APK
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
+      - master
 
 jobs:
   build-apk:
+    name: Build Android APK
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
-      - uses: actions/setup-java@v4
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
-          java-version: '17'
-      - name: Build web assets
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies and build web app
         run: |
-          npm install
+          npm install --legacy-peer-deps
           npm run build
-      - name: Sync Capacitor Android
+
+      - name: Install Capacitor and configure Android project
         run: |
-          npm install @capacitor/core @capacitor/cli @capacitor/android
+          npm install --no-save --legacy-peer-deps @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
-      - name: Compile Debug APK
+
+      - name: Build Android Debug APK
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
-      - name: Upload APK Artifact
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p release-apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk release-apk/ISN-Lexi.apk
+
+      - name: Upload ISN-Lexi.apk
         uses: actions/upload-artifact@v4
         with:
           name: ISN-Lexi-Android-APK
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: release-apk/ISN-Lexi.apk
+          retention-days: 30
 `;
 
 const GUIDE_TEXT = `# ISN Lexi — Android APK Derleme Rehberi
 
-Bu paket, ISN Lexi web uygulamasını doğrudan imzalı veya debug .apk dosyasına dönüştürmeniz için gereken Capacitor Android yapılandırmasını ve otomatik GitHub Actions iş akışını içerir.
+Bu paket, ISN Lexi web uygulamasını doğrudan .apk dosyasına dönüştürmeniz için gereken Capacitor Android yapılandırmasını ve otomatik GitHub Actions (\`.github/workflows/build.yml\`) iş akışını içerir.
 
-## Yöntem 1: GitHub Actions ile Bulutta Otomatik APK Üretme (Android Studio Gerekmez)
+## Yöntem 1: GitHub Actions (build.yml) ile Bulutta Otomatik APK Üretme
 1. Projenizi GitHub'a yükleyin.
-2. \`.github/workflows/android-apk.yml\` dosyasını deponuza ekleyin.
-3. GitHub -> Actions sekmesinden "Build Android APK (ISN Lexi)" iş akışını çalıştırın.
-4. İşlem tamamlandığında Artifacts bölümünden \`ISN-Lexi-Android-APK\` (.apk) dosyasını indirip Android cihazınıza kurun.
+2. \`.github/workflows/build.yml\` ve \`capacitor.config.json\` dosyalarının depo kökünde olduğundan emin olun.
+3. GitHub -> Actions sekmesinden "Build ISN Lexi Android APK" iş akışını çalıştırın.
+4. İşlem tamamlandığında Artifacts bölümünden \`ISN-Lexi-Android-APK\` (\`ISN-Lexi.apk\`) dosyasını indirip Android cihazınıza kurun.
 
 ## Yöntem 2: Yerel Bilgisayarda APK Üretme (Android Studio / Gradle ile)
 \`\`\`bash
 npm install
 npm run build
-npm install @capacitor/core @capacitor/cli @capacitor/android
+npm install --no-save @capacitor/core @capacitor/cli @capacitor/android
 npx cap add android
 npx cap sync android
 cd android && ./gradlew assembleDebug
@@ -118,8 +136,8 @@ export const AndroidApkView: React.FC<AndroidApkViewProps> = ({
 
   const handleDownloadApkKit = () => {
     const blob = createZipBlob([
-      { name: 'capacitor.config.ts', content: CAPACITOR_CONFIG_TEXT },
-      { name: '.github/workflows/android-apk.yml', content: GITHUB_WORKFLOW_TEXT },
+      { name: 'capacitor.config.json', content: CAPACITOR_CONFIG_TEXT },
+      { name: '.github/workflows/build.yml', content: GITHUB_WORKFLOW_TEXT },
       { name: 'APK_OLUSTURMA_REHBERI.md', content: GUIDE_TEXT },
     ]);
     const url = URL.createObjectURL(blob);
@@ -131,6 +149,18 @@ export const AndroidApkView: React.FC<AndroidApkViewProps> = ({
     link.remove();
     URL.revokeObjectURL(url);
     setDownloadedKit(true);
+  };
+
+  const handleDownloadBuildYml = () => {
+    const blob = new Blob([GITHUB_WORKFLOW_TEXT], { type: 'text/yaml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'build.yml';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   const handleSaveProfile = (e: React.FormEvent) => {
@@ -213,14 +243,24 @@ export const AndroidApkView: React.FC<AndroidApkViewProps> = ({
             </p>
           </div>
 
-          <button
-            type="button"
-            onClick={handleDownloadApkKit}
-            className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B2545] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1D4E89] min-h-[48px] whitespace-nowrap shrink-0"
-          >
-            <FileArchive className="h-4 w-4" />
-            <span>{downloadedKit ? 'APK Paketi İndirildi' : 'APK Build Paketini İndir (.zip)'}</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={handleDownloadBuildYml}
+              className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-3 text-sm font-semibold text-[#0B2545] hover:bg-[#F1F5F9] min-h-[48px] whitespace-nowrap"
+            >
+              <Download className="h-4 w-4 text-[#1D4E89]" />
+              <span>build.yml İndir</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleDownloadApkKit}
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#0B2545] px-5 py-3 text-sm font-semibold text-white hover:bg-[#1D4E89] min-h-[48px] whitespace-nowrap"
+            >
+              <FileArchive className="h-4 w-4" />
+              <span>{downloadedKit ? 'APK Paketi İndirildi' : 'APK Build Paketini İndir (.zip)'}</span>
+            </button>
+          </div>
         </div>
 
         <div className="rounded-xl bg-[#F8FAFC] border border-[#E3E9F2] p-4 space-y-2.5">
